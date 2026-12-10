@@ -22,6 +22,7 @@ export interface Crate {
   seal: string;
   owner: string;
   capacity: number;
+  model?: string;
 }
 
 export interface Facility {
@@ -58,9 +59,13 @@ function loan(raw: unknown): Loan {
 }
 
 function crate(raw: unknown): Crate {
-  const row = fields(raw, ["crate", "seal", "owner", "capacity"], "crate");
-  return { crate: id(row.crate, "crate"), seal: id(row.seal, "seal"),
+  const row = fields(raw, ["crate", "seal", "owner", "capacity", "model"], "crate");
+  const parsed: Crate = { crate: id(row.crate, "crate"), seal: id(row.seal, "seal"),
     owner: id(row.owner, "owner"), capacity: positive(row.capacity, "crate capacity") };
+  if (row.model !== undefined) {
+    parsed.model = id(row.model, "crate model");
+  }
+  return parsed;
 }
 
 function facility(raw: unknown): Facility {

@@ -40,8 +40,8 @@ export function catalog() {
       },
     ],
     crates: [
-      { crate: "BoxN", seal: "TieN", owner: "North", capacity: 1100 },
-      { crate: "BoxE", seal: "TieE", owner: "East", capacity: 700 },
+      { crate: "BoxN", seal: "TieN", owner: "North", capacity: 1100, model: "M7" },
+      { crate: "BoxE", seal: "TieE", owner: "East", capacity: 700, model: "C4" },
     ],
     facilities: [
       { owner: "Atrium", bay: "Main", maximumMass: 2000, windows: [{ from: 45, to: 110 }] },

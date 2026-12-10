@@ -4,11 +4,13 @@ import type { Catalog, Loan, ObjectPolicy } from "../catalog/loans.js";
 import { canonical, order } from "../catalog/schema.js";
 import { ReceiptIndex, type Decision } from "./receipts.js";
 
-type ObjectState = "accepted" | "absent" | "wrong_crate" | "seal" | "mass" | "condition" | "capacity";
+type ObjectState = "accepted" | "absent" | "wrong_crate" | "unreleased" | "restricted" |
+  "seal" | "mass" | "condition" | "capacity";
 interface ObjectFinding {
   object: string;
   state: ObjectState;
   crate: string;
+  carrier?: string;
   span?: Span;
   observedMass?: number;
 }
@@ -45,25 +47,43 @@ function stableSources(a: Book, b: Book) {
   return a.received - b.received || order(a.span.source, b.span.source) || a.span.start - b.span.start;
 }
 
-function checkPiece(policy: ObjectPolicy, piece: FiledPiece | undefined, catalog: Catalog, totals: Map<string, number>): ObjectFinding {
+function checkPiece(loan: Loan, policy: ObjectPolicy, piece: FiledPiece | undefined, catalog: Catalog,
+  totals: Map<string, number>, evidence: ReceiptIndex): ObjectFinding {
   const base = { object: policy.object, crate: policy.crate };
   if (!piece) {
     return { ...base, state: "absent" };
   }
-  const crate = catalog.crates.get(policy.crate)!;
+  let crate = catalog.crates.get(policy.crate)!;
+  let carrier: string | undefined;
   let state: ObjectState = "accepted";
   if (piece.crate !== policy.crate) {
-    state = "wrong_crate";
-  } else if (piece.seal !== crate.seal) {
-    state = "seal";
-  } else if (Math.abs(piece.mass - policy.mass) > policy.tolerance) {
-    state = "mass";
-  } else if (piece.condition !== "clear") {
-    state = "condition";
-  } else if ((totals.get(piece.crate) ?? 0) > crate.capacity) {
-    state = "capacity";
+    const actual = catalog.crates.get(piece.crate);
+    if (!actual || actual.owner !== loan.lender) {
+      state = "wrong_crate";
+    } else if (!evidence.released(loan.book, policy.object, piece.crate)) {
+      // A spare of the same model is not thereby released for this object.
+      state = "unreleased";
+    } else {
+      crate = actual;
+      carrier = piece.crate;
+    }
   }
-  return { ...base, state, span: piece.span, observedMass: piece.mass };
+  if (state === "accepted") {
+    const allowed = evidence.allowedObjects(crate.crate);
+    if (allowed !== undefined && !allowed.has(policy.object)) {
+      state = "restricted";
+    } else if (piece.seal !== crate.seal) {
+      state = "seal";
+    } else if (Math.abs(piece.mass - policy.mass) > policy.tolerance) {
+      state = "mass";
+    } else if (piece.condition !== "clear") {
+      state = "condition";
+    } else if ((totals.get(piece.crate) ?? 0) > crate.capacity) {
+      state = "capacity";
+    }
+  }
+  return { ...base, state, ...(carrier === undefined ? {} : { carrier }),
+    span: piece.span, observedMass: piece.mass };
 }
 
 function auditLoan(loan: Loan, books: Book[], catalog: Catalog, receipts: ReceiptIndex): Handoff {
@@ -86,8 +106,10 @@ function auditLoan(loan: Loan, books: Book[], catalog: Catalog, receipts: Receip
   for (const piece of first.pieces) {
     totals.set(piece.crate, (totals.get(piece.crate) ?? 0) + piece.mass);
   }
-  const items = loan.pieces.map(policy => checkPiece(policy, index.get(policy.object), catalog, totals));
-  const crates = [...new Set(loan.pieces.map(piece => piece.crate))].sort(order).map(crate => ({
+  const items = loan.pieces.map(policy => checkPiece(loan, policy, index.get(policy.object), catalog, totals, receipts));
+  const planned = loan.pieces.map(piece => piece.crate);
+  const carriers = items.flatMap(item => item.carrier === undefined ? [] : [item.carrier]);
+  const crates = [...new Set([...planned, ...carriers])].sort(order).map(crate => ({
     crate, total: totals.get(crate) ?? 0,
     inspection: receipts.check(loan.book, crate, catalog.crates.get(crate)!.seal, loan.receiver, first.proof, first.received),
   }));

@@ -11,6 +11,27 @@ export interface Receipt {
   state: "confirmed" | "held";
 }
 
+export interface SiteInspection {
+  inspection: string;
+  crate: string;
+  objects: string[];
+  minute: number;
+}
+
+export interface Release {
+  release: string;
+  book: string;
+  object: string;
+  crate: string;
+  minute: number;
+}
+
+export interface Clearance {
+  receipts: Receipt[];
+  inspections: SiteInspection[];
+  releases: Release[];
+}
+
 export type Decision = {
   state: "missing" | "conflicting" | "held" | "confirmed";
   witness: string[];
@@ -26,9 +47,26 @@ function receipt(raw: unknown): Receipt {
     minute: natural(row.minute, "confirmation minute"), state: row.state };
 }
 
-export function receipts(raw: unknown): Receipt[] {
-  const input = fields(raw, ["receipts"], "receipt list");
-  return list(input.receipts, 20_000, receipt);
+function inspection(raw: unknown): SiteInspection {
+  const row = fields(raw, ["inspection", "crate", "objects", "minute"], "site inspection");
+  return { inspection: id(row.inspection, "inspection"), crate: id(row.crate, "crate"),
+    objects: list(row.objects, 2048, entry => id(entry, "cleared object")),
+    minute: natural(row.minute, "inspection minute") };
+}
+
+function release(raw: unknown): Release {
+  const row = fields(raw, ["release", "book", "object", "crate", "minute"], "crate release");
+  return { release: id(row.release, "release"), book: id(row.book, "book"), object: id(row.object, "object"),
+    crate: id(row.crate, "crate"), minute: natural(row.minute, "release minute") };
+}
+
+export function clearances(raw: unknown): Clearance {
+  const input = fields(raw, ["receipts", "inspections", "releases"], "receipt list");
+  return {
+    receipts: list(input.receipts, 20_000, receipt),
+    inspections: list(input.inspections ?? [], 5_000, inspection),
+    releases: list(input.releases ?? [], 20_000, release),
+  };
 }
 
 function grouping<T>(items: Iterable<T>, key: (item: T) => string): Map<string, T[]> {
@@ -45,9 +83,11 @@ function grouping<T>(items: Iterable<T>, key: (item: T) => string): Map<string, 
 export class ReceiptIndex {
   private readonly byCrate: Map<string, Receipt[]>;
   private readonly conflicting: Set<string>;
+  private readonly allowed = new Map<string, Set<string>>();
+  private readonly substitutions = new Set<string>();
 
-  constructor(rows: readonly Receipt[], cutoff: number) {
-    const visible = rows.filter(item => item.minute <= cutoff);
+  constructor(input: Clearance, cutoff: number) {
+    const visible = input.receipts.filter(item => item.minute <= cutoff);
     const byReceipt = grouping(visible, item => item.museum + "/" + item.receipt);
     this.conflicting = new Set();
     for (const [key, copies] of byReceipt) {
@@ -56,6 +96,42 @@ export class ReceiptIndex {
       }
     }
     this.byCrate = grouping(visible, item => item.book + "/" + item.crate);
+    const findings = grouping(input.inspections.filter(item => item.minute <= cutoff), item => item.inspection);
+    for (const copies of findings.values()) {
+      const first = copies[0];
+      for (const copy of copies) {
+        if (!this.allowed.has(copy.crate)) {
+          this.allowed.set(copy.crate, new Set());
+        }
+      }
+      // A finding whose id carries contradictory content clears nothing, but the
+      // crate stays restricted: conflicting evidence must hold, never open.
+      if (copies.slice(1).some(item => canonical(item) !== canonical(first))) {
+        continue;
+      }
+      const cleared = this.allowed.get(first.crate)!;
+      for (const object of first.objects) {
+        cleared.add(object);
+      }
+    }
+    const grants = grouping(input.releases.filter(item => item.minute <= cutoff), item => item.release);
+    for (const copies of grants.values()) {
+      const first = copies[0];
+      if (copies.slice(1).some(item => canonical(item) !== canonical(first))) {
+        continue;
+      }
+      this.substitutions.add(first.book + "/" + first.object + "/" + first.crate);
+    }
+  }
+
+  /** Parts a transfer-point inspection cleared for the crate, or undefined when unrestricted. */
+  allowedObjects(crate: string): ReadonlySet<string> | undefined {
+    return this.allowed.get(crate);
+  }
+
+  /** Whether the lender released this exact object to this exact crate for this book. */
+  released(book: string, object: string, crate: string): boolean {
+    return this.substitutions.has(book + "/" + object + "/" + crate);
   }
 
   check(book: string, crate: string, seal: string, museum: string, proof: string, arrived: number): Decision {

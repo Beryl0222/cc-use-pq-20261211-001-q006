@@ -4,7 +4,7 @@ import { basename, dirname, join } from "node:path";
 import { catalog } from "../catalog/loans.js";
 import { canonical, fields, natural, sha } from "../catalog/schema.js";
 import { inspect } from "../custody/inspection.js";
-import { receipts, ReceiptIndex } from "../custody/receipts.js";
+import { clearances, ReceiptIndex } from "../custody/receipts.js";
 import { hash } from "../wire/frame.js";
 import { collectBooks, evidence, readJson } from "../wire/intake-files.js";
 import { receivingPlan } from "./receiving.js";
@@ -25,7 +25,7 @@ export async function preview(input: Inputs, cutoff: number) {
     readJson(input.catalog), readJson(input.receipts), readJson(input.plan), collectBooks(input.inventory, input.width),
   ]);
   const scope = catalog(catalogInput);
-  const findings = inspect(scope, source.books, new ReceiptIndex(receipts(receiptInput), cutoff), cutoff, source.faults);
+  const findings = inspect(scope, source.books, new ReceiptIndex(clearances(receiptInput), cutoff), cutoff, source.faults);
   return { format: "loan-handoff/1", edition: scope.edition, cutoff,
     inputs: { catalog: digest(catalogInput), receipts: digest(receiptInput), plan: digest(planInput) },
     streams: source.stamps, ...findings, schedule: receivingPlan(planInput, scope, findings.checked, cutoff) };
