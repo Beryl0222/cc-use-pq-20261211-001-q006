@@ -9,6 +9,9 @@ interface ObjectFinding {
   object: string;
   state: ObjectState;
   crate: string;
+  /** Crate and seal recorded on the original packing frame, when the piece was filed. */
+  filedCrate?: string;
+  filedSeal?: string;
   span?: Span;
   observedMass?: number;
 }
@@ -63,7 +66,8 @@ function checkPiece(policy: ObjectPolicy, piece: FiledPiece | undefined, catalog
   } else if ((totals.get(piece.crate) ?? 0) > crate.capacity) {
     state = "capacity";
   }
-  return { ...base, state, span: piece.span, observedMass: piece.mass };
+  return { ...base, state, span: piece.span, observedMass: piece.mass,
+    filedCrate: piece.crate, filedSeal: piece.seal };
 }
 
 function auditLoan(loan: Loan, books: Book[], catalog: Catalog, receipts: ReceiptIndex): Handoff {

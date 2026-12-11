@@ -5,6 +5,7 @@ import { issueUnloading, unloading, verifyUnloading } from "./custody/unloading.
 import { documentLedger, reconcileLedger } from "./dispatch/ledger.js";
 import { compareHandoffs } from "./dispatch/revisions.js";
 import { id, natural } from "./catalog/schema.js";
+import { issueSwap, swapAudit, swapTrace, verifySwap } from "./custody/swap.js";
 
 function options(values: string[]) {
   if (values.length % 2 !== 0) {
@@ -38,6 +39,15 @@ function number(value: string, label: string) {
   return natural(Number(value), label);
 }
 
+function optionalPath(args: Map<string, string>, name: string): string | undefined {
+  const value = args.get(name);
+  if (value === undefined) {
+    return undefined;
+  }
+  args.delete(name);
+  return resolve(value);
+}
+
 function inputs(values: Map<string, string>): Inputs {
   const file = (name: string) => resolve(take(values, name));
   return { catalog: file("--catalog"), receipts: file("--receipts"), inventory: file("--inventory"),
@@ -50,9 +60,49 @@ function ensureEmpty(args: Map<string, string>) {
   }
 }
 
+const ACTION_ALIASES: Record<string, string> = {
+  "crate-swap": "swap",
+  "issue-crate-swap": "issue-swap",
+  "verify-crate-swap": "verify-swap",
+  "swap-evidence": "swap-trace",
+};
+
 async function main(argv: string[]) {
-  const [action, ...flags] = argv;
-  const args = options(flags);
+  const action = ACTION_ALIASES[argv[0]] ?? argv[0];
+  const args = options(argv.slice(1));
+
+  if (action === "swap-trace") {
+    const swapFile = resolve(take(args, "--swap"));
+    const reportFile = resolve(take(args, "--report"));
+    const inventory = resolve(take(args, "--inventory"));
+    const object = id(take(args, "--object"), "object");
+    ensureEmpty(args);
+    return swapTrace(swapFile, reportFile, inventory, object);
+  }
+
+  if (action === "swap" || action === "issue-swap" || action === "verify-swap") {
+    const report = resolve(take(args, "--report"));
+    const catalog = resolve(take(args, "--catalog"));
+    const dossier = optionalPath(args, "--dossier");
+    const request = optionalPath(args, "--request");
+    const transfer = optionalPath(args, "--transfer");
+    const releases = optionalPath(args, "--releases");
+    const sealing = optionalPath(args, "--sealing");
+    const plan = optionalPath(args, "--plan");
+    if (action === "verify-swap") {
+      const destination = resolve(take(args, "--out"));
+      ensureEmpty(args);
+      return verifySwap({ report, catalog, dossier, request, transfer, releases, sealing, plan }, destination);
+    }
+    const cutoff = number(take(args, "--at"), "swap cutoff");
+    const destination = action === "issue-swap" ? resolve(take(args, "--out")) : undefined;
+    ensureEmpty(args);
+    const input = { report, catalog, cutoff, dossier, request, transfer, releases, sealing, plan };
+    if (action === "issue-swap") {
+      return issueSwap(input, destination!);
+    }
+    return swapAudit(input);
+  }
 
   if (action === "compare") {
     const before = resolve(take(args, "--before"));
@@ -114,7 +164,7 @@ async function main(argv: string[]) {
     return archived(file);
   }
   if (action !== "preview" && action !== "issue" && action !== "verify") {
-    throw new Error("choose preview, issue, verify, read or trace");
+    throw new Error("choose preview, issue, verify, read, trace, swap, issue-swap, verify-swap or swap-trace");
   }
   const source = inputs(args);
   if (action === "verify") {

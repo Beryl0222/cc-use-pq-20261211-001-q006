@@ -2,7 +2,7 @@ import type { Catalog, Facility } from "../catalog/loans.js";
 import { byTime, contains, fields, id, intersects, interval, list, order, unique, type Interval } from "../catalog/schema.js";
 import type { Handoff } from "../custody/inspection.js";
 
-interface Placement extends Interval {
+export interface Placement extends Interval {
   bay: string;
 }
 export interface Request {
@@ -64,7 +64,7 @@ function blockedRanges(raw: unknown, catalog: Catalog) {
   return calendar;
 }
 
-function disposition(
+export function disposition(
   placement: Placement, bay: Facility | undefined, mass: number,
   after: number, duration: number, receiver: string, blocked: Interval[],
 ): Attempt["status"] {
@@ -92,9 +92,17 @@ function disposition(
   return "scheduled";
 }
 
+export interface ParsedPlan {
+  requests: Request[];
+  calendar: Map<string, Interval[]>;
+}
+
+export function readPlan(raw: unknown, catalog: Catalog): ParsedPlan {
+  return { requests: requests(raw), calendar: blockedRanges(raw, catalog) };
+}
+
 export function receivingPlan(raw: unknown, catalog: Catalog, findings: Handoff[], cutoff: number) {
-  const pending = requests(raw);
-  const calendar = blockedRanges(raw, catalog);
+  const { requests: pending, calendar } = readPlan(raw, catalog);
   const ready = new Map(findings.map(item => [item.book, item]));
   const decisions: Decision[] = [];
   for (const item of pending) {

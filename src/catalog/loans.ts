@@ -6,6 +6,8 @@ export interface ObjectPolicy {
   mass: number;
   tolerance: number;
   display: string;
+  /** Component class used by transfer restrictions and crate releases. */
+  kind?: string;
 }
 
 export interface Loan {
@@ -17,11 +19,16 @@ export interface Loan {
   deposit: number;
 }
 
+export type CrateStatus = "idle" | "available" | "in_use" | "retired";
+
 export interface Crate {
   crate: string;
   seal: string;
   owner: string;
   capacity: number;
+  /** Model/type code: same model is not the same physical crate. */
+  model?: string;
+  status?: CrateStatus;
 }
 
 export interface Facility {
@@ -38,11 +45,20 @@ export interface Catalog {
   facilities: Map<string, Facility>;
 }
 
+function componentKind(row: Record<string, unknown>): string | undefined {
+  const value = row.kind ?? row.category ?? row.componentClass;
+  if (value === undefined) {
+    return undefined;
+  }
+  return id(value, "component kind");
+}
+
 function objectPolicy(raw: unknown): ObjectPolicy {
-  const row = fields(raw, ["object", "crate", "mass", "tolerance", "display"], "object policy");
+  const row = fields(raw, ["object", "crate", "mass", "tolerance", "display", "kind", "category", "componentClass"], "object policy");
   const mass = positive(row.mass, "registered mass");
   return { object: id(row.object, "object"), crate: id(row.crate, "crate"), mass,
-    tolerance: natural(row.tolerance, "tolerance", mass), display: id(row.display, "display") };
+    tolerance: natural(row.tolerance, "tolerance", mass), display: id(row.display, "display"),
+    kind: componentKind(row) };
 }
 
 function loan(raw: unknown): Loan {
@@ -58,9 +74,20 @@ function loan(raw: unknown): Loan {
 }
 
 function crate(raw: unknown): Crate {
-  const row = fields(raw, ["crate", "seal", "owner", "capacity"], "crate");
-  return { crate: id(row.crate, "crate"), seal: id(row.seal, "seal"),
+  const row = fields(raw, ["crate", "seal", "owner", "capacity", "model", "modelCode", "status"], "crate");
+  const result: Crate = { crate: id(row.crate, "crate"), seal: id(row.seal, "seal"),
     owner: id(row.owner, "owner"), capacity: positive(row.capacity, "crate capacity") };
+  const model = row.model ?? row.modelCode;
+  if (model !== undefined) {
+    result.model = id(model, "crate model");
+  }
+  if (row.status !== undefined) {
+    if (row.status !== "idle" && row.status !== "available" && row.status !== "in_use" && row.status !== "retired") {
+      throw new Error("invalid crate status");
+    }
+    result.status = row.status;
+  }
+  return result;
 }
 
 function facility(raw: unknown): Facility {
